@@ -33,9 +33,75 @@ jobs:
       arch: ""
     secrets: inherit
 
+  # Regression check for the CLI crash fixed in src/slic3r/GUI/PartPlate.cpp: slicing with a
+  # rotation that leaves the object below the bed at arrange time used to die with SIGSEGV.
+  cli-rotate:
+    name: CLI rotate regression
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: monoforge
+
+      - name: Download the AppImage
+        uses: actions/download-artifact@v8
+        with:
+          pattern: OrcaSlicer_Linux_ubuntu_2404_*
+          merge-multiple: true
+          path: dist
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libgl1 libegl1 libglu1-mesa libgtk-3-0t64 libwebkit2gtk-4.1-0 \
+            libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libsecret-1-0
+
+      - name: Slice a rotated model
+        run: |
+          set -uo pipefail
+          tests="$RUNNER_TEMP/orca-test-repo"
+          git clone --quiet https://github.com/OrcaSlicer/orca-test-repo.git "$tests"
+          git -C "$tests" checkout --quiet "$(tr -d '[:space:]' < monoforge/ORCA_TEST_REPO_REF)"
+
+          extract() {  # extract <AppImage> <dir>
+            mkdir -p "$2" && cp "$1" "$2/orca.AppImage" && chmod +x "$2/orca.AppImage"
+            (cd "$2" && ./orca.AppImage --appimage-extract >/dev/null)
+          }
+          slice() {  # slice <dir> <outdir>; prints the exit code
+            mkdir -p "$2"
+            "$1/squashfs-root/AppRun" --slice 0 --rotate-x 45 --arrange 1 --ensure-on-bed --allow-newer-file \
+              --datadir "$tests/data_dir" --outputdir "$2" "$tests/test_projects/Stanford_Bunny.3mf" >"$2/log.txt" 2>&1
+            echo $?
+          }
+
+          # Control: the unpatched upstream release. Expected to crash (139 = SIGSEGV); if it does
+          # not, this job is no longer exercising the bug and should be revisited.
+          base="$(grep 'set(SoftFever_VERSION' version.inc 2>/dev/null | cut -d '"' -f2 || true)"
+          base="${base:-2.4.2}"
+          if curl -fsSL -o "$RUNNER_TEMP/upstream.AppImage" \
+              "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v${base}/OrcaSlicer_Linux_AppImage_Ubuntu2404_V${base}.AppImage"; then
+            extract "$RUNNER_TEMP/upstream.AppImage" "$RUNNER_TEMP/upstream"
+            code="$(slice "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/out-upstream")"
+            echo "upstream v${base}: exit $code"
+            [ "$code" = "139" ] || echo "::warning::upstream v${base} did not crash on the rotate case (exit $code)"
+          else
+            echo "::warning::could not download upstream v${base} for the control run"
+          fi
+
+          extract "$(ls dist/*.AppImage | head -1)" "$RUNNER_TEMP/ours"
+          code="$(slice "$RUNNER_TEMP/ours" "$RUNNER_TEMP/out-ours")"
+          echo "this build: exit $code"
+          tail -5 "$RUNNER_TEMP/out-ours/log.txt" || true
+          ls -la "$RUNNER_TEMP/out-ours"
+          [ "$code" = "0" ] || exit 1
+          ls "$RUNNER_TEMP/out-ours"/*.gcode >/dev/null
+
   release:
     name: Publish release
-    needs: build
+    needs: [build, cli-rotate]
     if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/monoforge' }}
     runs-on: ubuntu-24.04
     permissions:

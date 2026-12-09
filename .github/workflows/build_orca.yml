@@ -484,7 +484,9 @@ jobs:
         run: |
           test_repo_dir="${{ runner.temp }}/orca-test-repo"
           rm -rf "$test_repo_dir"
-          git clone --depth 1 https://github.com/OrcaSlicer/orca-test-repo.git "$test_repo_dir"
+          git clone https://github.com/OrcaSlicer/orca-test-repo.git "$test_repo_dir"
+          # MonoForge fork: orca-test-repo follows upstream main, so pin it to the state that matches our base version
+          if [ -f monoforge/ORCA_TEST_REPO_REF ]; then git -C "$test_repo_dir" checkout --quiet "$(tr -d '[:space:]' < monoforge/ORCA_TEST_REPO_REF)"; fi
           python3 "$test_repo_dir/run_test.py" "${{ github.workspace }}/build/package/bin/orca-slicer"
 
       - name: Build orca_custom_preset_tests
