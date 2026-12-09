@@ -1,0 +1,83 @@
+name: MonoForge build (Linux)
+
+# For the aziogroup/mono-forge-slicer fork only. Upstream's own workflows are left untouched.
+#
+# Reuses upstream's build chain (build_check_cache -> build_deps -> build_orca) for
+# Linux x86_64 only, and publishes the AppImage as a GitHub release when the tag
+# named in monoforge/RELEASE does not exist yet.
+#
+# Everything builds on the `monoforge` branch (not on tags) so the dependency
+# cache, which is scoped per branch, is reused between builds.
+
+on:
+  push:
+    branches:
+      - monoforge
+  pull_request:
+    branches:
+      - monoforge
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build_check_cache.yml
+    with:
+      os: ubuntu-24.04
+      arch: ""
+    secrets: inherit
+
+  release:
+    name: Publish release
+    needs: build
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/monoforge' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: monoforge
+
+      - name: Read the release tag
+        id: tag
+        run: |
+          tag="$(tr -d '[:space:]' < monoforge/RELEASE)"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-mf\.[0-9]+$ ]]; then
+            echo "monoforge/RELEASE must look like v2.4.2-mf.1, got '$tag'" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists, nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the AppImage
+        if: steps.tag.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: OrcaSlicer_Linux_ubuntu_2404_V*
+          merge-multiple: true
+          path: dist
+
+      - name: Create the release
+        if: steps.tag.outputs.publish == 'true'
+        run: |
+          ls -la dist
+          gh release create "${{ steps.tag.outputs.tag }}" dist/*.AppImage \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "${{ steps.tag.outputs.tag }}" \
+            --notes "MonoForge build of OrcaSlicer (Linux x86_64 AppImage), built from ${GITHUB_SHA}. See monoforge/README.md."
