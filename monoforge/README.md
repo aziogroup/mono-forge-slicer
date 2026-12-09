@@ -10,7 +10,7 @@
 | `main` | 本家の `main` をそのまま追う。ここには何もコミットしない(GitHub の「Sync fork」で更新する) |
 | `monoforge` | 実際に使うブランチ。本家の安定版タグ(今は `v2.4.2`)の上に、自分たちの変更を積む |
 
-今の `monoforge` と本家の `v2.4.2` の違いは、このフォルダーと `.github/workflows/monoforge_linux.yml` だけ。スライサー本体は 1 行も変えていない。
+本家の `v2.4.2` との違いは、このフォルダー、`.github/workflows/monoforge_linux.yml`、下の「変更の記録」にあるパッチだけ。
 
 ## ビルドとリリース
 
@@ -41,4 +41,7 @@ ORCA_REPO=aziogroup/mono-forge-slicer ORCA_TAG=v2.4.2-mf.1 ORCA_VERSION=2.4.2 \
 
 ## 変更の記録
 
-- `v2.4.2-mf.1`: 本家 `v2.4.2` そのまま。ビルドとリリースの仕組みだけ追加
+- `v2.4.2-mf.1`: 本家 `v2.4.2` + ビルドとリリースの仕組み + 次の修正
+  - CLI で `--rotate` / `--rotate-x` / `--rotate-y` を付けると SIGSEGV で落ちるのを修正(`src/slic3r/GUI/PartPlate.cpp` の `PartPlate::check_outside`)。
+    回転のあと物体がベッドより下にはみ出した状態で配置の計算に入ると、画面(`Plater`)から造形高さを取りに行くが、CLI には画面が無いので null を触っていた。
+    CLI のときはプレート自身の高さを使うようにした。同じファイルの他の場所は、もともと `m_plater` が null かを見ている
