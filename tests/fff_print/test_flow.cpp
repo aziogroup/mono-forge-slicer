@@ -1,23 +1,25 @@
 #include <catch2/catch_all.hpp>
 
+#include <cmath>
 #include <numeric>
 #include <sstream>
 
-#include "test_data.hpp" // get access to init_print, etc
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "test_helpers.hpp" // get access to init_print, etc
 
 #include "libslic3r/Config.hpp"
-#include "libslic3r/Model.hpp"
-#include "libslic3r/Config.hpp"
-#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/libslic3r.h"
 
-using namespace Slic3r::Test;
 using namespace Slic3r;
 
 /// Test the expected behavior for auto-width,
 /// spacing, etc
-SCENARIO("Flow: Flow math for non-bridges", "[Flow]") {
+SCENARIO("Flow math for non-bridges", "[Flow]") {
     GIVEN("Nozzle Diameter of 0.4, a desired width of 1mm and layer height of 0.5") {
         ConfigOptionFloatOrPercent	width(1.0, false);
         float nozzle_diameter	= 0.4f;
@@ -79,7 +81,7 @@ SCENARIO("Flow: Flow math for non-bridges", "[Flow]") {
 }
 
 /// Spacing, width calculation for bridge extrusions
-SCENARIO("Flow: Flow math for bridges", "[Flow]") {
+SCENARIO("Flow math for bridges", "[Flow]") {
     GIVEN("Nozzle Diameter of 0.4, a desired width of 1mm and layer height of 0.5") {
 		float nozzle_diameter	= 0.4f;
 		float bridge_flow		= 1.0f;
@@ -93,4 +95,14 @@ SCENARIO("Flow: Flow math for bridges", "[Flow]") {
             }
         }
     }
+}
+
+TEST_CASE("A flow ratio scales the cross-section of a line", "[Flow][Regression]")
+{
+    // At 0.2 mm layers a 0.2 mm line can't get narrower, so a ratio below 1 turns it into a round strand.
+    // A 0.3 mm line narrows instead, and a ratio above 1 grows the line.
+    const auto [width, ratio] = GENERATE(table<float, double>({ { 0.2f, 0.95 }, { 0.2f, 0.5 }, { 0.3f, 0.95 }, { 0.2f, 1.2 } }));
+    const Flow flow(width, 0.2f, 0.2f);
+
+    CHECK_THAT(flow.with_flow_ratio(ratio).mm3_per_mm(), Catch::Matchers::WithinRel(ratio * flow.mm3_per_mm(), 1e-4));
 }
