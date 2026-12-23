@@ -43,7 +43,9 @@ def write_stl(path, triangles):
 BACK = [box(120, 120, 150, 150, 290), box(180, 120, 210, 150, 290)]
 TOWER = {"enable_prime_tower": "1", "prime_tower_width": "35", "wipe_tower_x": ["150"]}
 
-# 名前: (物の一覧, プロセスの上書き, 期待する結果)。期待は "ok" か、エラーのログに出る文字列
+UNPRINTABLE = -102 & 0xFF  # CLI_GCODE_PATH_IN_UNPRINTABLE_AREA。終了コードは下の8ビットだけを比べる
+
+# 名前: (物の一覧, プロセスの上書き, 期待する結果)。期待は "ok" か、エラーに出る文字列か、終了コード
 CASES = {
     "奥の高い物": ([box(150, 100, 190, 140, 290)], {}, "ok"),
     "手前の低い物": ([box(150, 5, 190, 45, 150)], {}, "ok"),
@@ -53,10 +55,12 @@ CASES = {
     "境目のすぐ手前": ([box(150, 70, 190, 110, 290)], {}, "collision volume"),
     "奥のタワー": (BACK, {**TOWER, "wipe_tower_y": ["200"]}, "ok"),
     "手前の高いタワー": (BACK, {**TOWER, "wipe_tower_y": ["20"]}, "exclusion area"),
+    # タワーは上ほど細い。土台とブリムだけが範囲の下に入り、範囲の高さでは入らない
+    "土台だけ手前のタワー": (BACK, {**TOWER, "wipe_tower_y": ["67"]}, "ok"),
     # 2色目は高さ100mmまで。タワーもそこで終わるので、手前に置いてよい
     "手前の低いタワー": ([BACK[0], box(180, 120, 210, 150, 100)], {**TOWER, "wipe_tower_y": ["20"]}, "ok"),
     "手前へ回り込む風よけ": ([box(150, 100, 190, 140, 290)],
-                    {"draft_shield": "enabled", "skirt_loops": "1", "skirt_distance": "60"}, "collision volume"),
+                    {"draft_shield": "enabled", "skirt_loops": "1", "skirt_distance": "60"}, UNPRINTABLE),
 }
 
 
@@ -90,6 +94,8 @@ def run(orca, name, tmp):
     gcode = list(out.glob("*.gcode"))
     if expected == "ok":
         good = p.returncode == 0 and len(gcode) == 1
+    elif isinstance(expected, int):
+        good = p.returncode & 0xFF == expected
     else:
         good = p.returncode != 0 and re.search(expected, log, re.IGNORECASE) is not None
     return good, p.returncode, log

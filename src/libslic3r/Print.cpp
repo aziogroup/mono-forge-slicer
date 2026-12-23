@@ -5740,14 +5740,44 @@ void Print::_make_wipe_tower()
         // MonoForge: a collision volume with a Z range (e.g. below parked tools) blocks the toolhead from
         // z_min up. validate() only tests the tower against full-height volumes, because the tower height is
         // not known before generation; it ends at the last toolchange, not at the top of the objects.
-        // The brim is printed on the first layer only, so it does not count unless the volume starts there.
         if (has_bed_exclude_volumes(m_config)) {
-            const double   tower_top = m_wipe_tower_data.wipe_tower_mesh_data->real_wipe_tower_mesh.bounding_box().max.z();
-            const Polygons body      = offset(footprint, -float(scale_(m_wipe_tower_data.brim_width)));
+            const indexed_triangle_set &its = m_wipe_tower_data.wipe_tower_mesh_data->real_wipe_tower_mesh.its;
+            // Measured from the vertices: the statistics (bounding box) of a rib tower mesh are not filled in.
+            double tower_top = 0.;
+            for (const Vec3f &v : its.vertices)
+                tower_top = std::max(tower_top, double(v.z()));
+            // What the tower occupies from z up, in bed coordinates. The brim is on the first layer only, and
+            // ribs get shorter towards the top, so testing the footprint would reject towers that fit.
+            auto outline_above = [&](const double z) -> Polygon {
+                if (z <= m_config.initial_layer_print_height.value)
+                    return footprint;
+                if (m_config.wipe_tower_wall_type.value == WipeTowerWallType::wtwCone) {
+                    // The mesh has no cone, so fall back to its base.
+                    const Polygons base = offset(footprint, -float(scale_(m_wipe_tower_data.brim_width)));
+                    return base.empty() ? footprint : base.front();
+                }
+                Points pts;
+                for (const stl_triangle_vertex_indices &tri : its.indices)
+                    for (int i = 0; i < 3; ++i) {
+                        const Vec3d a = its.vertices[tri[i]].cast<double>();
+                        const Vec3d b = its.vertices[tri[(i + 1) % 3]].cast<double>();
+                        if (a.z() >= z)
+                            pts.emplace_back(scale_(a.x()), scale_(a.y()));
+                        if ((a.z() < z) != (b.z() < z)) {
+                            const Vec3d p = a + (b - a) * ((z - a.z()) / (b.z() - a.z()));
+                            pts.emplace_back(scale_(p.x()), scale_(p.y()));
+                        }
+                    }
+                Polygon hull = Geometry::convex_hull(std::move(pts));
+                hull.rotate(Geometry::deg2rad(m_config.wipe_tower_rotation_angle.value));
+                hull.translate(Point(scale_(m_config.wipe_tower_x.get_at(m_plate_index)),
+                                     scale_(m_config.wipe_tower_y.get_at(m_plate_index))));
+                return hull;
+            };
             for (const std::vector<BedExcludeRegion> &regions : get_bed_excluded_regions_by_extruder(m_config))
                 for (const BedExcludeRegion &region : regions)
                     if (region.is_collision_volume() && region.has_z_range && region.z_min < tower_top - EPSILON &&
-                        !intersection(Polygons{region.polygon}, region.z_min < m_config.initial_layer_print_height.value ? Polygons{footprint} : body).empty())
+                        !intersection(Polygons{region.polygon}, Polygons{outline_above(region.z_min)}).empty())
                         throw Slic3r::SlicingError(L("Prime tower is too close to an exclusion area, and collisions will be caused.\n"));
         }
     }
