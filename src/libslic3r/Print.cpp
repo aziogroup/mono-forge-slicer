@@ -5737,6 +5737,19 @@ void Print::_make_wipe_tower()
         // The cutter/purge corner is a physical obstacle — the brim must stay out like the body.
         if (!intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty())
             throw Slic3r::SlicingError(L("Prime tower is too close to an exclusion area, and collisions will be caused.\n"));
+        // MonoForge: a collision volume with a Z range (e.g. below parked tools) blocks the toolhead from
+        // z_min up. validate() only tests the tower against full-height volumes, because the tower height is
+        // not known before generation; it ends at the last toolchange, not at the top of the objects.
+        // The brim is printed on the first layer only, so it does not count unless the volume starts there.
+        if (has_bed_exclude_volumes(m_config)) {
+            const double   tower_top = m_wipe_tower_data.wipe_tower_mesh_data->real_wipe_tower_mesh.bounding_box().max.z();
+            const Polygons body      = offset(footprint, -float(scale_(m_wipe_tower_data.brim_width)));
+            for (const std::vector<BedExcludeRegion> &regions : get_bed_excluded_regions_by_extruder(m_config))
+                for (const BedExcludeRegion &region : regions)
+                    if (region.is_collision_volume() && region.has_z_range && region.z_min < tower_top - EPSILON &&
+                        !intersection(Polygons{region.polygon}, region.z_min < m_config.initial_layer_print_height.value ? Polygons{footprint} : body).empty())
+                        throw Slic3r::SlicingError(L("Prime tower is too close to an exclusion area, and collisions will be caused.\n"));
+        }
     }
 }
 

@@ -7236,6 +7236,16 @@ int CLI::run(int argc, char **argv)
                                         record_exit_reson(outfile_dir, CLI_GCODE_PATH_IN_UNPRINTABLE_AREA, index + 1, cli_errors[CLI_GCODE_PATH_IN_UNPRINTABLE_AREA], sliced_info);
                                         flush_and_exit(CLI_GCODE_PATH_IN_UNPRINTABLE_AREA);
                                     }
+                                    // MonoForge: upstream reports a move through a collision volume (skirt, draft shield, custom
+                                    // G-code) as a warning, which nobody sees in CLI mode. A hit with an unknown Z (right after
+                                    // homing) stays a warning, because it is tested against every height and is often a false one.
+                                    if (gcode_result && gcode_result->exclusion_volume_path_conflict &&
+                                        !gcode_result->exclusion_volume_conflict_used_unknown_z && !no_check) {
+                                        BOOST_LOG_TRIVIAL(error) << "plate " << index + 1 << ": found a move through a collision volume at G-code line "
+                                            << gcode_result->exclusion_volume_conflict_gcode_id << std::endl;
+                                        record_exit_reson(outfile_dir, CLI_GCODE_PATH_IN_UNPRINTABLE_AREA, index + 1, cli_errors[CLI_GCODE_PATH_IN_UNPRINTABLE_AREA], sliced_info);
+                                        flush_and_exit(CLI_GCODE_PATH_IN_UNPRINTABLE_AREA);
+                                    }
                                     // Without an output directory the G-code is a temporary file, kept only in an exported 3MF.
                                     if (export_statistics && !outfile_dir.empty()) {
                                         try {
